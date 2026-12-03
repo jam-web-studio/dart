@@ -1,0 +1,37 @@
+# Вручну: Actions → Set admin password → Run workflow.
+# Бере ADMIN_EMAIL (або admin@tourism.gov.ua) і ADMIN_PASSWORD із секретів репозиторію й записує їх
+# адміністратору сайту на сервері Jam (.124, /var/www/dart/backend). Якщо такого e-mail немає, створює адміністратора.
+# Пароль іде на сервер через stdin, не в аргументах команди й не в логах.
+name: Set admin password
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    env:
+      SSH_HOST: ${{ vars.SSH_HOST || '78.27.234.124' }}
+      APP_NAME: ${{ vars.APP_NAME || 'dart' }}
+    steps:
+      - name: Записати логін і пароль адміністратора
+        env:
+          KEY: ${{ secrets.JAM_SSH_KEY || secrets.SSH_KEY || secrets.DEPLOY_SSH_KEY }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::Немає секрету JAM_SSH_KEY (ключ deploy@сервер Jam)"; exit 1; }
+          [ -n "$ADMIN_PASSWORD" ] || { echo "::error::Секрет ADMIN_PASSWORD порожній"; exit 1; }
+          EMAIL="${ADMIN_EMAIL:-admin@tourism.gov.ua}"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" | tr -d '\r' > ~/.ssh/k && chmod 600 ~/.ssh/k
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          for U in deploy root; do
+            if printf '%s\n%s\n' "$EMAIL" "$ADMIN_PASSWORD" | ssh -i ~/.ssh/k -o BatchMode=yes "$U@$SSH_HOST" "cd /var/www/$APP_NAME/backend && read -r E && read -r P && E=\"\$E\" P=\"\$P\" php artisan tinker --execute='\$u = App\\Models\\User::firstOrNew([\"email\" => getenv(\"E\")]); \$u->name = \$u->name ?: \"Адміністратор\"; \$u->role = \"admin\"; \$u->password = getenv(\"P\"); \$u->save(); echo \"OK \".\$u->email.PHP_EOL;'"; then
+              echo "Готово (користувач $U)"; exit 0
+            fi
+          done
+          echo "::error::Не вдалося підключитися до сервера або записати пароль"; exit 1
